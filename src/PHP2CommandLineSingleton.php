@@ -63,6 +63,11 @@ class PHP2CommandLineSingleton
     /**
      * @var bool
      */
+    protected $getCleanStandardOut = false;
+
+    /**
+     * @var bool
+     */
     protected $hasError = false;
 
     private static $_singleton;
@@ -95,7 +100,7 @@ class PHP2CommandLineSingleton
         return self::$_singleton;
     }
 
-    public static function commandExists(string $command) : bool
+    public static function commandExists(string $command): bool
     {
         $return = shell_exec(sprintf("which %s", escapeshellarg($command)));
 
@@ -195,6 +200,13 @@ class PHP2CommandLineSingleton
         return $this;
     }
 
+    public function setGetCleanStandardOut(bool $b): self
+    {
+        $this->getCleanStandardOut = $b;
+
+        return $this;
+    }
+
     /**
      * @param bool $b
      * @return PHP2CommandLineSingleton
@@ -233,7 +245,8 @@ class PHP2CommandLineSingleton
 
         return $this;
     }
-/**
+
+    /**
      * @param  string  $currentDir what directory is the command line currently in
      * @param  string  $command
      * @param  string  $comment
@@ -247,20 +260,28 @@ class PHP2CommandLineSingleton
         $this->verbose = $verbose;
         $this->hasError = false;
         if ($this->runImmediately === null) {
-            $this->runImmediately = $this->isCommandLine();
+            if ($this->isCommandLine()) {
+                $this->runImmediately = true;
+            } else {
+                $this->runImmediately = false;
+            }
         }
 
         $this->newLine(1);
         //show comment ...
         $this->colourPrint('# ' . $comment, 'dark_gray');
         if ($this->isHTML()) {
-            if (!($this->runImmediately || $alwaysRun)) {
+            if ($this->runImmediately || $alwaysRun) {
+                //do nothing
+            } else {
                 //show comment as print out when actually running it!!!
                 echo '<div style="color: transparent">tput setaf 33; echo " _____ : ' . addslashes($comment) . '" ____ </div>';
             }
         }
 
         //show command ...
+        //we use && here because this means that the second part only runs
+        //if the changedir works.
         $this->colourPrint('cd ' . $currentDir, 'run');
         $commandsExploded = explode('&&', $command);
         foreach ($commandsExploded as $commandInner) {
@@ -271,66 +292,53 @@ class PHP2CommandLineSingleton
         }
 
         //run command ...
-        $returnDetails = []; 
-        $return = 0;
-
+        $returnDetails = '';
         if ($this->runImmediately || $alwaysRun) {
             $beforeDir = getcwd();
-            if (!file_exists($currentDir)) {
+            if (! file_exists($currentDir)) {
                 debug_backtrace();
                 user_error('Could not find ' . $currentDir, E_USER_ERROR);
             }
             chdir($currentDir);
-
-            // Open the process pointer with 2>&1 to capture errors in real-time
-            $handle = popen($command . ' 2>&1', 'r');
-
-            if ($handle) {
-                while (!feof($handle)) {
-                    $line = fgets($handle);
-                    if ($line === false || $line === '') {
-                        continue;
-                    }
-
-                    $trimmedLine = rtrim($line);
-                    
-                    // 1. Maintain Return Data: Save to the array
-                    $returnDetails[] = $trimmedLine;
-
-                    // 2. Real-time Output: Print to screen
-                    $this->colourPrint($trimmedLine, 'blue', 1);
-
-                    // 3. Browser Flush: Ensure it hits the screen immediately
-                    if ($this->isHTML()) {
-                        ob_flush();
-                        flush();
-                    }
-                }
-                $return = pclose($handle);
+            if ($this->getCleanStandardOut === false) {
+                $command .= ' 2>&1';
             }
-
-            if ($return !== 0) {
-                $this->hasError = true;
+            $outcome = exec($command, $returnDetails, $return);
+            if ($return) {
                 $errorString = (string) print_r($returnDetails, 1);
                 $this->lastError = $errorString;
+                $this->colourPrint($returnDetails, 'red');
                 $this->colourPrint($this->errorMessage, 'red');
                 if ($this->breakOnAllErrors) {
                     $this->endOutput();
+                    $this->newLine(10);
                     die('------ STOPPED -----');
+                    $this->newLine(10);
                 }
             } else {
+                if ($outcome) {
+                    $this->colourPrint($outcome, 'green');
+                }
+                if (is_array($returnDetails)) {
+                    foreach ($returnDetails as $line) {
+                        $this->colourPrint($line, 'blue');
+                    }
+                } else {
+                    $this->colourPrint($returnDetails, 'blue');
+                }
                 $this->colourPrint('✔✔✔', 'green', 1);
                 $this->newLine(2);
             }
             chdir($beforeDir);
         }
-
         if ($this->isHTML()) {
             ob_flush();
             flush();
         }
+        if (! is_array($returnDetails)) {
+            $returnDetails = [$returnDetails];
+        }
 
-        // Return exactly the same array format as before
         return $returnDetails;
     }
 
